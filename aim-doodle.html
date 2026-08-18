@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>瞄准识别 · 卡通生成</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0b0f14;
+      color: #fff;
+      font-family: system-ui, -apple-system, "PingFang SC", sans-serif;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    #bar {
+      position: fixed; top: 0; left: 0; right: 0;
+      z-index: 50;
+      padding: 10px 12px;
+      text-align: center;
+      font-size: 14px;
+      font-weight: 700;
+      background: #0e7490;
+      box-shadow: 0 2px 12px rgba(0,0,0,.35);
+    }
+    #bar.lock { background: #db2777; }
+    #bar.done { background: #059669; }
+
+    #stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background: #000;
+    }
+    video, #view {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+    }
+    video { opacity: 0; pointer-events: none; }
+
+    /* 准星 */
+    #crosshair {
+      position: absolute;
+      left: 50%; top: 46%;
+      width: 88px; height: 88px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 20;
+    }
+    #crosshair .ring {
+      position: absolute; inset: 0;
+      border: 2px solid rgba(34, 211, 238, .95);
+      border-radius: 50%;
+      box-shadow: 0 0 0 1px rgba(0,0,0,.25), 0 0 16px rgba(34,211,238,.35);
+    }
+    #crosshair .h, #crosshair .v {
+      position: absolute;
+      background: rgba(34, 211, 238, .9);
+    }
+    #crosshair .h {
+      left: 10%; right: 10%; top: 50%;
+      height: 2px; margin-top: -1px;
+    }
+    #crosshair .v {
+      top: 10%; bottom: 10%; left: 50%;
+      width: 2px; margin-left: -1px;
+    }
+    #crosshair .dot {
+      position: absolute;
+      left: 50%; top: 50%;
+      width: 6px; height: 6px;
+      margin: -3px 0 0 -3px;
+      border-radius: 50%;
+      background: #f472b6;
+      box-shadow: 0 0 8px #f472b6;
+    }
+    #crosshair.locking .ring {
+      border-color: #f472b6;
+      animation: spinPulse 1s linear infinite;
+    }
+    @keyframes spinPulse {
+      0% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.08); opacity: .85; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    #progress {
+      position: absolute;
+      left: 50%; top: calc(46% + 58px);
+      transform: translateX(-50%);
+      width: 100px; height: 4px;
+      background: rgba(255,255,255,.2);
+      border-radius: 2px;
+      overflow: hidden;
+      z-index: 20;
+      display: none;
+    }
+    #progress.show { display: block; }
+    #progress > i {
+      display: block;
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #22d3ee, #f472b6);
+      transition: width .1s linear;
+    }
+
+    #hint {
+      position: fixed;
+      bottom: 88px; left: 0; right: 0;
+      text-align: center;
+      font-size: 12px;
+      color: rgba(255,255,255,.7);
+      z-index: 30;
+      padding: 0 12px;
+      pointer-events: none;
+    }
+
+    #controls {
+      position: fixed;
+      bottom: 16px; left: 0; right: 0;
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      z-index: 40;
+      padding: 0 10px;
+    }
+    button {
+      padding: 11px 14px;
+      font-size: 14px;
+      font-weight: 600;
+      border: none;
+      border-radius: 10px;
+      background: #0891b2;
+      color: #fff;
+      box-shadow: 0 3px 10px rgba(0,0,0,.3);
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:active { transform: scale(.96); }
+    #stopBtn { background: #64748b; }
+    #switchBtn { background: #7c3aed; }
+    #lockBtn { background: #db2777; }
+    #keyBtn { background: #059669; }
+
+    /* 结果卡片 */
+    #result {
+      display: none;
+      position: fixed;
+      left: 12px; right: 12px;
+      top: 56px;
+      bottom: 100px;
+      z-index: 60;
+      background: rgba(15, 23, 42, .96);
+      border: 1px solid #334155;
+      border-radius: 14px;
+      padding: 12px;
+      overflow: auto;
+    }
+    #result.open { display: block; }
+    #result h3 {
+      font-size: 15px;
+      margin-bottom: 8px;
+      color: #67e8f9;
+    }
+    #result .imgs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    #result canvas, #result img, #svgBox {
+      max-width: 48%;
+      width: 48%;
+      border-radius: 10px;
+      background: #fff;
+      border: 1px solid #475569;
+    }
+    #svgBox {
+      min-height: 140px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #svgBox svg { max-width: 100%; max-height: 180px; }
+    #objName {
+      font-size: 18px;
+      font-weight: 800;
+      color: #f9a8d4;
+      margin-bottom: 6px;
+    }
+    #aiText {
+      font-size: 12px;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: #0f172a;
+      padding: 8px;
+      border-radius: 8px;
+      max-height: 100px;
+      overflow: auto;
+    }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    .row button { flex: 1; }
+
+    #keyPanel {
+      display: none;
+      position: fixed;
+      left: 12px; right: 12px;
+      bottom: 100px;
+      z-index: 70;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 12px;
+    }
+    #keyPanel.open { display: block; }
+    #keyPanel label { font-size: 12px; color: #94a3b8; display: block; margin-bottom: 4px; }
+    #keyPanel input {
+      width: 100%;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      background: #1e293b;
+      color: #e2e8f0;
+      margin-bottom: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div id="bar">点击「开始」打开后置摄像头</div>
+
+  <div id="stage">
+    <video id="video" playsinline webkit-playsinline muted></video>
+    <canvas id="view"></canvas>
+    <div id="crosshair">
+      <div class="ring"></div>
+      <div class="h"></div>
+      <div class="v"></div>
+      <div class="dot"></div>
+    </div>
+    <div id="progress"><i id="progFill"></i></div>
+  </div>
+
+  <div id="hint">准星对准物体，保持约 3 秒不动 → 自动识别并生成卡通图</div>
+
+  <div id="result">
+    <h3>识别结果</h3>
+    <div id="objName">—</div>
+    <div class="imgs">
+      <canvas id="cropCanvas"></canvas>
+      <div id="svgBox"></div>
+    </div>
+    <div id="aiText"></div>
+    <div class="row">
+      <button type="button" id="againBtn">再拍一次</button>
+      <button type="button" id="closeResBtn" style="background:#64748b">关闭</button>
+    </div>
+  </div>
+
+  <div id="keyPanel">
+    <label>DeepSeek API Key（仅存本机）</label>
+    <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off">
+    <div class="row">
+      <button type="button" id="saveKeyBtn">保存</button>
+      <button type="button" id="closeKeyBtn" style="background:#64748b">关闭</button>
+    </div>
+  </div>
+
+  <div id="controls">
+    <button id="startBtn">开始</button>
+    <button id="switchBtn">切换摄像头</button>
+    <button id="lockBtn">手动锁定</button>
+    <button id="keyBtn">API Key</button>
+    <button id="stopBtn">停止</button>
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const view = document.getElementById('view');
+    const vctx = view.getContext('2d', { willReadFrequently: true });
+    const bar = document.getElementById('bar');
+    const crosshair = document.getElementById('crosshair');
+    const progress = document.getElementById('progress');
+    const progFill = document.getElementById('progFill');
+    const result = document.getElementById('result');
+    const cropCanvas = document.getElementById('cropCanvas');
+    const svgBox = document.getElementById('svgBox');
+    const objName = document.getElementById('objName');
+    const aiText = document.getElementById('aiText');
+    const keyPanel = document.getElementById('keyPanel');
+    const apiKeyInput = document.getElementById('apiKey');
+
+    let stream = null;
+    let running = false;
+    let rafId = null;
+    let preferredFacing = 'environment';
+    let needMirror = false;
+
+    let prevGray = null;
+    let stableMs = 0;
+    let lastTs = 0;
+    let locking = false;
+    let busy = false;
+
+    const HOLD_MS = 3000;
+    const STABLE_THR = 12; // 画面变化阈值，越小越容易触发
+
+    try {
+      const k = localStorage.getItem('deepseek_api_key');
+      if (k) apiKeyInput.value = k;
+    } catch (e) {}
+
+    function setBar(t, mode) {
+      bar.textContent = t;
+      bar.className = mode || '';
+    }
+
+    function stopAll() {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = null;
+      if (stream) {
+        stream.getTracks().forEach(t => t.stop());
+        stream = null;
+      }
+      video.srcObject = null;
+      running = false;
+      locking = false;
+      stableMs = 0;
+      prevGray = null;
+      crosshair.classList.remove('locking');
+      progress.classList.remove('show');
+    }
+
+    async function openCamera(facing) {
+      stopAll();
+      await new Promise(r => setTimeout(r, 280));
+      const attempts = [
+        { video: { facingMode: { ideal: facing }, width: { ideal: 960 }, height: { ideal: 1280 } }, audio: false },
+        { video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+        { video: { facingMode: facing }, audio: false },
+        { video: true, audio: false }
+      ];
+      let err;
+      for (const c of attempts) {
+        try { return await navigator.mediaDevices.getUserMedia(c); }
+        catch (e) { err = e; }
+      }
+      throw err || new Error('无法打开摄像头');
+    }
+
+    function detectFacing(s) {
+      const t = s.getVideoTracks()[0];
+      const set = t && t.getSettings ? t.getSettings() : {};
+      if (set.facingMode === 'user' || set.facingMode === 'environment') return set.facingMode;
+      return preferredFacing;
+    }
+
+    async function start() {
+      if (running || busy) return;
+      try {
+        setBar('正在打开摄像头...');
+        stream = await openCamera(preferredFacing);
+        const actual = detectFacing(stream);
+        needMirror = actual === 'user';
+        video.srcObject = stream;
+        video.muted = true;
+        video.setAttribute('playsinline', 'true');
+        await video.play();
+        running = true;
+        lastTs = performance.now();
+        stableMs = 0;
+        prevGray = null;
+        const name = actual === 'environment' ? '后置' : '前置';
+        setBar(`瞄准中 · ${name} · 对准物体保持静止`);
+        loop();
+      } catch (e) {
+        console.error(e);
+        setBar('摄像头失败');
+        alert('无法打开摄像头：' + (e.message || e.name) + '\n可尝试切换前后摄像头，或关闭占用相机的 App。');
+      }
+    }
+
+    // 中心区域灰度，用于判断是否静止
+    function centerMotionScore(w, h) {
+      const cw = Math.min(w, h) * 0.28 | 0;
+      const cx = (w - cw) / 2 | 0;
+      const cy = (h - cw) / 2 | 0;
+      const img = vctx.getImageData(cx, cy, cw, cw);
+      const d = img.data;
+      const n = cw * cw;
+      const gray = new Float32Array(n);
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+        gray[p] = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+      }
+      let score = 999;
+      if (prevGray && prevGray.length === n) {
+        let sum = 0;
+        for (let i = 0; i < n; i++) sum += Math.abs(gray[i] - prevGray[i]);
+        score = sum / n;
+      }
+      prevGray = gray;
+      return score;
+    }
+
+    function getCenterCrop() {
+      const w = view.width;
+      const h = view.height;
+      const side = Math.min(w, h) * 0.42 | 0;
+      const sx = (w - side) / 2 | 0;
+      const sy = (h - side) / 2 | 0;
+      const c = document.createElement('canvas');
+      c.width = side;
+      c.height = side;
+      c.getContext('2d').drawImage(view, sx, sy, side, side, 0, 0, side, side);
+      return c;
+    }
+
+    // 涂鸦风格处理
+    function doodleImageData(srcCanvas) {
+      const w = srcCanvas.width;
+      const h = srcCanvas.height;
+      const sctx = srcCanvas.getContext('2d');
+      const src = sctx.getImageData(0, 0, w, h);
+      const out = sctx.createImageData(w, h);
+      const s = src.data, d = out.data;
+      const gray = new Uint8ClampedArray(w * h);
+      for (let i = 0, p = 0; i < s.length; i += 4, p++) {
+        gray[p] = (s[i] * 0.299 + s[i + 1] * 0.587 + s[i + 2] * 0.114) | 0;
+      }
+      for (let y = 1; y < h - 1; y++) {
+        for (let x = 1; x < w - 1; x++) {
+          const i = y * w + x;
+          const gx = -gray[i - w - 1] - 2 * gray[i - 1] - gray[i + w - 1]
+            + gray[i - w + 1] + 2 * gray[i + 1] + gray[i + w + 1];
+          const gy = -gray[i - w - 1] - 2 * gray[i - w] - gray[i - w + 1]
+            + gray[i + w - 1] + 2 * gray[i + w] + gray[i + w + 1];
+          const mag = Math.min(255, Math.abs(gx) + Math.abs(gy));
+          const o = i * 4;
+          if (mag > 40) {
+            d[o] = 25; d[o + 1] = 25; d[o + 2] = 30; d[o + 3] = 255;
+            if ((x + y) % 41 === 0) { d[o] = 34; d[o + 1] = 211; d[o + 2] = 238; }
+            if ((x * 3 + y) % 57 === 0) { d[o] = 244; d[o + 1] = 114; d[o + 2] = 182; }
+          } else {
+            const paper = 238 + ((x * 13 + y * 7) % 12);
+            d[o] = paper; d[o + 1] = paper - 2; d[o + 2] = paper - 5; d[o + 3] = 255;
+          }
+        }
+      }
+      return out;
+    }
+
+    function showCropDoodle(crop) {
+      const size = Math.min(280, crop.width);
+      cropCanvas.width = size;
+      cropCanvas.height = size;
+      const tmp = document.createElement('canvas');
+      tmp.width = crop.width;
+      tmp.height = crop.height;
+      tmp.getContext('2d').drawImage(crop, 0, 0);
+      const data = doodleImageData(tmp);
+      const t2 = document.createElement('canvas');
+      t2.width = crop.width;
+      t2.height = crop.height;
+      t2.getContext('2d').putImageData(data, 0, 0);
+      const cctx = cropCanvas.getContext('2d');
+      cctx.imageSmoothingEnabled = false;
+      cctx.fillStyle = '#fff';
+      cctx.fillRect(0, 0, size, size);
+      cctx.drawImage(t2, 0, 0, size, size);
+    }
+
+    async function callDeepSeek(cropCanvasEl) {
+      const key = (apiKeyInput.value || '').trim();
+      if (!key) {
+        return {
+          name: '未配置 API Key',
+          detail: '请先点击「API Key」填写 DeepSeek Key。已生成本地涂鸦图。',
+          svg: null
+        };
+      }
+      try { localStorage.setItem('deepseek_api_key', key); } catch (e) {}
+
+      const dataUrl = cropCanvasEl.toDataURL('image/jpeg', 0.7);
+      // 尝试带图（部分 DeepSeek 模型支持）；失败则纯文本兜底
+      const visionBody = {
+        model: 'deepseek-chat',
+        messages: [{
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: `这是手机摄像头准星对准的中心物体裁剪图。请：
+1) 用中文说出最可能的物体名称（2～6个字）
+2) 一句话描述
+3) 输出一段可直接渲染的 SVG 代码：可爱手绘涂鸦风卡通图标，白底，粗黑线，少量青(#22d3ee)与粉(#f472b6)点缀，viewBox="0 0 200 200"，不要解释，SVG 用 \`\`\`svg 代码块包裹。
+格式严格：
+名称：xxx
+描述：xxx
+\`\`\`svg
+...
+\`\`\``
+            },
+            { type: 'image_url', image_url: { url: dataUrl } }
+          ]
+        }],
+        temperature: 0.4,
+        max_tokens: 1000
+      };
+
+      const textOnlyBody = {
+        model: 'deepseek-chat',
+        messages: [{
+          role: 'user',
+          content: `用户用手机瞄准了一个日常物体想生成涂鸦卡通。请假设是常见街头物品（瓶子/帽子/箱子/杯子等），随机选一个合理物品并：
+1) 中文名称（2～6字）
+2) 一句话描述
+3) 输出可爱手绘涂鸦风 SVG 图标，白底粗黑线，青粉点缀，viewBox="0 0 200 200"，用 \`\`\`svg 包裹。
+格式：
+名称：xxx
+描述：xxx
+\`\`\`svg
+...
+\`\`\``
+        }],
+        temperature: 0.7,
+        max_tokens: 1000
+      };
+
+      async function post(body) {
+        const res = await fetch('https://api.deepseek.com/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + key
+          },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+          const t = await res.text();
+          throw new Error(res.status + ' ' + t.slice(0, 180));
+        }
+        const data = await res.json();
+        return (data.choices && data.choices[0] && data.choices[0].message.content) || '';
+      }
+
+      let text = '';
+      try {
+        text = await post(visionBody);
+      } catch (e) {
+        console.warn('vision 调用失败，改用文本', e);
+        text = await post(textOnlyBody);
+        text = '（当前 Key/模型可能不支持识图，已用文本模式生成示例卡通）\n' + text;
+      }
+
+      let name = '未知物体';
+      let detail = text;
+      let svg = null;
+      const nm = text.match(/名称[:：]\s*(.+)/);
+      if (nm) name = nm[1].trim().split('\n')[0].slice(0, 20);
+      const sm = text.match(/```svg([\s\S]*?)```/i) || text.match(/(<svg[\s\S]*?<\/svg>)/i);
+      if (sm) svg = (sm[1] || sm[0]).trim();
+      if (svg && !svg.startsWith('<')) svg = null;
+
+      return { name, detail, svg };
+    }
+
+    async function captureAndGenerate() {
+      if (busy || !running) return;
+      busy = true;
+      locking = false;
+      crosshair.classList.remove('locking');
+      progress.classList.remove('show');
+      setBar('识别中，请稍候…', 'lock');
+
+      try {
+        const crop = getCenterCrop();
+        // 先本地涂鸦
+        showCropDoodle(crop);
+        objName.textContent = '识别中…';
+        aiText.textContent = '';
+        svgBox.innerHTML = '';
+        result.classList.add('open');
+
+        // 原图缩小用于 API（降低体积）
+        const send = document.createElement('canvas');
+        send.width = 256;
+        send.height = 256;
+        send.getContext('2d').drawImage(crop, 0, 0, 256, 256);
+
+        const r = await callDeepSeek(send);
+        objName.textContent = r.name;
+        aiText.textContent = r.detail;
+        if (r.svg) {
+          svgBox.innerHTML = r.svg;
+        } else {
+          svgBox.innerHTML = '<div style="color:#94a3b8;font-size:12px;padding:12px;text-align:center">未返回 SVG<br>左侧为本地涂鸦图</div>';
+        }
+        setBar('完成 · 已生成卡通', 'done');
+        if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
+      } catch (e) {
+        console.error(e);
+        objName.textContent = '生成失败';
+        aiText.textContent = String(e.message || e);
+        setBar('失败，可重试', 'lock');
+        result.classList.add('open');
+      } finally {
+        busy = false;
+        stableMs = 0;
+        prevGray = null;
+      }
+    }
+
+    function loop() {
+      if (!running) return;
+      const now = performance.now();
+      const dt = now - lastTs;
+      lastTs = now;
+
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 480;
+      if (view.width !== vw || view.height !== vh) {
+        view.width = vw;
+        view.height = vh;
+      }
+
+      vctx.save();
+      vctx.clearRect(0, 0, vw, vh);
+      if (needMirror) {
+        vctx.translate(vw, 0);
+        vctx.scale(-1, 1);
+      }
+      vctx.drawImage(video, 0, 0, vw, vh);
+      vctx.restore();
+
+      if (!busy && !result.classList.contains('open')) {
+        const score = centerMotionScore(vw, vh);
+        if (score < STABLE_THR) {
+          stableMs += dt;
+          locking = true;
+          crosshair.classList.add('locking');
+          progress.classList.add('show');
+          const p = Math.min(100, (stableMs / HOLD_MS) * 100);
+          progFill.style.width = p + '%';
+          setBar(`锁定中 ${Math.ceil((HOLD_MS - stableMs) / 1000)}s…`, 'lock');
+          if (stableMs >= HOLD_MS) {
+            captureAndGenerate();
+          }
+        } else {
+          stableMs = Math.max(0, stableMs - dt * 1.5);
+          if (stableMs < 200) {
+            locking = false;
+            crosshair.classList.remove('locking');
+            progress.classList.remove('show');
+            progFill.style.width = '0%';
+            if (!busy) setBar('瞄准中 · 对准物体保持静止');
+          } else {
+            progFill.style.width = Math.min(100, (stableMs / HOLD_MS) * 100) + '%';
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(loop);
+    }
+
+    document.getElementById('startBtn').onclick = start;
+    document.getElementById('stopBtn').onclick = () => {
+      stopAll();
+      setBar('已停止');
+      vctx.clearRect(0, 0, view.width, view.height);
+    };
+    document.getElementById('switchBtn').onclick = async () => {
+      preferredFacing = preferredFacing === 'environment' ? 'user' : 'environment';
+      if (running) await start();
+      else setBar('已切换，点「开始」');
+    };
+    document.getElementById('lockBtn').onclick = () => {
+      if (!running) { alert('请先开始摄像头'); return; }
+      stableMs = HOLD_MS;
+      captureAndGenerate();
+    };
+    document.getElementById('keyBtn').onclick = () => keyPanel.classList.add('open');
+    document.getElementById('saveKeyBtn').onclick = () => {
+      try { localStorage.setItem('deepseek_api_key', apiKeyInput.value.trim()); } catch (e) {}
+      keyPanel.classList.remove('open');
+      setBar('API Key 已保存');
+    };
+    document.getElementById('closeKeyBtn').onclick = () => keyPanel.classList.remove('open');
+    document.getElementById('againBtn').onclick = () => {
+      result.classList.remove('open');
+      stableMs = 0;
+      prevGray = null;
+      setBar('瞄准中 · 对准物体保持静止');
+    };
+    document.getElementById('closeResBtn').onclick = () => {
+      result.classList.remove('open');
+      setBar(running ? '瞄准中 · 对准物体保持静止' : '已停止');
+    };
+
+    window.addEventListener('beforeunload', stopAll);
+  </script>
+</body>
+</html>
